@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.25,<1.28"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fleet-lakehouse"
+version = "0.1.0"
+description = "Vehicle telemetry lakehouse: streaming ingestion, data quality, idempotent MERGE and alerting with Spark Structured Streaming and Delta Lake; runs locally and on Databricks Free Edition."
+readme = "README.md"
+license = "MIT"
+authors = [{name = "Jafar Banar"}]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# Databricks provides Spark and Delta; these are only needed to run locally.
+local = ["pyspark==4.0.1", "delta-spark==4.0.1"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+fleet-lakehouse = "fleet_lakehouse.run_local:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fleet_lakehouse"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
