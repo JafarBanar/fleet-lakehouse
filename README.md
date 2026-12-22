@@ -9,8 +9,8 @@ run on **Databricks Free Edition** (serverless) and on a laptop with the same co
 
 It is a rebuild of an earlier project of mine, a Kafka streaming platform (Kafka, Schema
 Registry, Kafka Connect, PostgreSQL, Grafana), as a medallion lakehouse. The focus is on what
-makes a pipeline trustworthy: every output table is checked against ground truth, and
-re-processing the same data changes nothing.
+makes a pipeline trustworthy: the bronze, silver, quarantine and alert tables are checked against
+ground truth, and re-processing the same data does not change their row counts.
 
 ```mermaid
 flowchart LR
@@ -29,8 +29,8 @@ flowchart LR
 | | How |
 |---|---|
 | **Incremental ingestion** | Auto Loader (`cloudFiles`) on Databricks, the file source locally; every stream uses `Trigger.AvailableNow`, the trigger serverless supports, so each run processes only new files and stops. |
-| **Data quality** | Six named rules in silver. Failing rows go to a quarantine table with the list of rules they failed; nothing is silently dropped. Delta `CHECK` constraints on silver reject bad rows even if the rules are bypassed. |
-| **Exactly-once results** | Writes after bronze are `MERGE`s on natural keys inside `foreachBatch`. Duplicates from at-least-once delivery collapse, and re-running a batch after a failure is harmless. |
+| **Data quality** | Six named rules in silver. Failing rows go to a quarantine table with the list of rules they failed; nothing is silently dropped. Delta `CHECK` constraints on silver speed and engine temperature reject out-of-range rows even if the rules are bypassed. |
+| **Exactly-once results** | Silver, quarantine, alerts and vehicle state are written with `MERGE`s on natural keys inside `foreachBatch`; gold is rebuilt from silver and alerts. Duplicates from at-least-once delivery collapse, and re-running a batch after a failure is harmless. |
 | **Late data** | A late reading is inserted in event-time order; `vehicle_state` only moves forward (`WHEN MATCHED AND s.event_ts > t.event_ts`). Alerts that depend on the last five readings are re-evaluated around the late reading, and ones that no longer hold are retracted with `WHEN NOT MATCHED BY SOURCE ... DELETE`. |
 | **Schema evolution** | Vehicles on the old schema (v1) send no `modulation` or `signal_strength`; they are kept and tagged `schema_version = v1`. On Databricks, fields outside the schema land in `_rescued_data`. |
 | **Gold** | 5-minute KPIs per vehicle, and alert episodes (gaps-and-islands in SQL): one row per incident instead of one alert per reading. |
@@ -52,7 +52,7 @@ The simulator records what it injected, so every number can be checked. Default 
 | Valid, unique readings | 1,188 | silver: 1,188, no duplicate keys |
 | Invalid readings (missing id 5, negative speed 4, sensor glitch 2, bad timestamp 1) | 12 | quarantine: 12 |
 | Alerts, compared one by one with the reference implementation | 235 | 235 (0 missing, 0 unexpected) |
-| Re-process everything after deleting the silver and alerts checkpoints | no change | no change |
+| Silver, quarantine and alert row counts after deleting the silver and alerts checkpoints and re-processing | no change | no change |
 | Old-schema (v1) readings kept | 236 | tagged `v1` in silver |
 
 The 235 alerts collapse into 6 incidents in `gold_alert_episodes` (overheating, a short
@@ -61,7 +61,7 @@ temperature), all of them scripted in the simulator; healthy vehicles raise none
 takes about 3.5 minutes, because each stream deliberately reads one file per micro-batch; it
 is a correctness run, not a throughput benchmark.
 
-`fleet-lakehouse` exits with an error if any of these checks fails, and CI runs it on every push.
+`fleet-lakehouse` exits with an error if the row counts or alerts do not match, and CI runs it (with 4 files) on every push.
 The alerts are compared with an independent plain-Python implementation of the same rules
 ([`rules.py`](src/fleet_lakehouse/rules.py)), run on the clean readings.
 
@@ -100,7 +100,8 @@ readings, alerts that need earlier readings) is exercised on every run.
 ## Tests
 
 * The end-to-end run matches the ground truth; new files are picked up incrementally; clearing
-  the checkpoints and re-processing everything leaves every table unchanged.
+  the silver and alerts checkpoints and re-processing leaves the silver, quarantine and alert row
+  counts unchanged.
 * A late reading retracts a correlation alert that no longer holds, and does not move
   `vehicle_state` back in time.
 * Validation names every rule a row fails; the silver `CHECK` constraint rejects a bad row.
